@@ -1,0 +1,26 @@
+SERVICE OPERATIONS HANDBOOK
+Document ID: OPS-2026-11
+Revision Date: 10 July 2026
+
+1. Invoice Support
+The finance operations desk handles invoice status questions.
+Support hours are Monday through Friday, 09:00 to 17:00 India Standard Time.
+The internal support extension is 4421.
+
+2. Payment Escalation
+Payment gateway failures should first be checked against the payment incident log.
+If a payment remains unsuccessful after two retry attempts, the case must be escalated to the finance operations lead.
+Duplicate payment references must remain on hold until reconciliation is complete.
+
+3. Vendor Verification
+Vendor bank detail changes must be verified through the previously registered vendor contact.
+The accounts payable team must not use contact details supplied only in the change request.
+
+4. Document Retention
+Invoice records and supporting purchase orders are retained for 7 years.
+Payment incident logs are retained for 2 years.
+
+5. Operational Ownership
+The finance operations lead owns payment incident escalation.
+The procurement lead owns purchase approval coordination.
+The accounts payable team owns invoice verification.

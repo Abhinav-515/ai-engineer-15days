@@ -1,0 +1,27 @@
+PROCUREMENT AND PAYMENT POLICY
+Document ID: POL-2026-07
+Effective Date: 1 July 2026
+
+1. Purchase Approval
+Purchases below USD 500 require approval from the department manager.
+Purchases from USD 500 through USD 4,999 require approval from the department manager and procurement lead.
+Purchases of USD 5,000 or more require approval from the department manager, procurement lead, and finance director.
+
+2. Invoice Processing
+Vendors must include a valid invoice number, invoice date, purchase order number, and itemized amounts.
+The accounts payable team targets invoice verification within 3 business days after receiving a complete invoice.
+Incomplete invoices are returned to the vendor for correction.
+
+3. Payment Terms
+Payment terms are calculated from the date a complete and verified invoice is received.
+Net 15 means payment is due within 15 calendar days.
+Net 30 means payment is due within 30 calendar days.
+Net 45 means payment is due within 45 calendar days.
+
+4. Urgent Payments
+Urgent payment requests do not bypass the required approval workflow.
+The finance director must approve any exception to standard payment terms.
+
+5. Vendor Bank Detail Changes
+Bank account changes must be independently verified using a previously registered vendor contact.
+Payment must be paused until verification is complete.

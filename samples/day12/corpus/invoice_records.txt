@@ -1,0 +1,71 @@
+INVOICE RECORDS — SYNTHETIC TRAINING DATA
+
+Invoice INV-2026-301
+Vendor: BluePeak Technologies
+Vendor ID: VND-301
+Invoice Date: 2 July 2026
+Purchase Order: PO-2026-701
+Description: Network switches
+Quantity: 2
+Unit Price: USD 240.00
+Subtotal: USD 480.00
+Tax: USD 48.00
+Total: USD 528.00
+Status: Verified
+Payment Terms: Net 30
+
+Invoice INV-2026-302
+Vendor: Greenline Office Mart
+Vendor ID: VND-302
+Invoice Date: 3 July 2026
+Purchase Order: PO-2026-702
+Description: Printer paper cartons
+Quantity: 10
+Unit Price: USD 18.00
+Subtotal: USD 180.00
+Tax: USD 18.00
+Total: USD 198.00
+Status: Payment retry completed
+Payment Terms: Net 15
+
+Invoice INV-2026-303
+Vendor: Vertex Cloud Services
+Vendor ID: VND-303
+Invoice Date: 4 July 2026
+Purchase Order: PO-2026-703
+Description: Cloud hosting renewal
+Quantity: 1
+Unit Price: USD 1,200.00
+Subtotal: USD 1,200.00
+Tax: USD 120.00
+Total: USD 1,320.00
+Status: Duplicate payment reference placed on hold
+Payment Terms: Net 45
+
+Invoice INV-2026-304
+Vendor: Sunrise Facility Care
+Vendor ID: VND-304
+Invoice Date: 5 July 2026
+Purchase Order: PO-2026-704
+Description: Quarterly facility maintenance
+Quantity: 1
+Unit Price: USD 750.00
+Subtotal: USD 750.00
+Tax: USD 75.00
+Total: USD 825.00
+Status: Bank verification completed
+Payment Terms: Net 30
+
+Invoice INV-2026-305
+Vendor: Metro Logistics
+Vendor ID: VND-305
+Invoice Date: 6 July 2026
+Purchase Order: Missing
+Description: Regional freight service
+Quantity: 1
+Unit Price: USD 310.00
+Subtotal: USD 310.00
+Tax: USD 31.00
+Total: USD 341.00
+Status: Rejected — purchase order number missing
+Payment Terms: Net 15

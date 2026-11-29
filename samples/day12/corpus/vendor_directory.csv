@@ -1,0 +1,6 @@
+vendor_id,vendor_name,category,city,contact_email,standard_payment_terms
+VND-301,BluePeak Technologies,IT Hardware,Hyderabad,accounts@bluepeak.example,Net 30
+VND-302,Greenline Office Mart,Office Supplies,Warangal,billing@greenline.example,Net 15
+VND-303,Vertex Cloud Services,Cloud Infrastructure,Bengaluru,finance@vertex.example,Net 45
+VND-304,Sunrise Facility Care,Facility Management,Hyderabad,payments@sunrise.example,Net 30
+VND-305,Metro Logistics,Transportation,Chennai,finance@metro.example,Net 15

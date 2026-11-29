@@ -16,6 +16,7 @@ from llmkit.client import BaseLLMClient, LLMError, http_status
 from llmkit.extract import ExtractionError, ExtractionResult, extract
 
 T = TypeVar("T", bound=BaseModel)
+R = TypeVar("R")
 Sleep = Callable[[float], Awaitable[None]]
 Rng = Callable[[], float]
 
@@ -49,6 +50,40 @@ def _is_retryable(error: Exception) -> bool:
             return status == 429 or 500 <= status <= 599
 
     return False
+
+
+async def call_with_retry(
+    operation: Callable[[], Awaitable[R]],
+    *,
+    max_attempts: int = 3,
+    base_delay_s: float = 0.5,
+    max_delay_s: float = 30.0,
+    sleep: Sleep | None = None,
+) -> R:
+    """Retry transient provider and network failures with exponential backoff."""
+    if max_attempts < 1:
+        raise ValueError("max_attempts must be at least 1")
+    if base_delay_s < 0 or max_delay_s < 0:
+        raise ValueError("retry delays cannot be negative")
+
+    wait = sleep or asyncio.sleep
+
+    for attempt in range(max_attempts):
+        try:
+            return await operation()
+        except (LLMError, httpx.HTTPError) as error:
+            if not _is_retryable(error) or attempt == max_attempts - 1:
+                raise
+
+            delay = compute_delay(
+                attempt,
+                base_delay_s=base_delay_s,
+                max_delay_s=max_delay_s,
+                retry_after_s=getattr(error, "retry_after_s", None),
+            )
+            await wait(delay)
+
+    raise RuntimeError("unreachable")
 
 
 def compute_delay(

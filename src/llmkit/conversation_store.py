@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import sqlite3
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -24,8 +26,13 @@ class ConversationStore:
 
     def __init__(self, db_path: str | Path) -> None:
         self.db_path = str(db_path)
-        if self.db_path != ":memory:":
-            Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
+
+        if self.db_path == ":memory:":
+            raise ValueError(
+                "ConversationStore requires a file-backed database; ':memory:' is not supported."
+            )
+
+        Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
         self._initialize()
 
     def _connect(self) -> sqlite3.Connection:
@@ -34,8 +41,18 @@ class ConversationStore:
         conn.execute("PRAGMA foreign_keys = ON")
         return conn
 
+    @contextmanager
+    def _connection(self) -> Iterator[sqlite3.Connection]:
+        """Manage a database transaction and always close its connection."""
+        conn = self._connect()
+        try:
+            with conn:
+                yield conn
+        finally:
+            conn.close()
+
     def _initialize(self) -> None:
-        with self._connect() as conn:
+        with self._connection() as conn:
             conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS conversations (
@@ -68,7 +85,8 @@ class ConversationStore:
         """Create a conversation and return its unique identifier."""
         conversation_id = str(uuid.uuid4())
         now = self._now()
-        with self._connect() as conn:
+
+        with self._connection() as conn:
             conn.execute(
                 """
                 INSERT INTO conversations (conversation_id, created_at, updated_at)
@@ -76,28 +94,32 @@ class ConversationStore:
                 """,
                 (conversation_id, now, now),
             )
+
         return conversation_id
 
     def conversation_exists(self, conversation_id: str) -> bool:
         """Return whether a conversation exists."""
-        with self._connect() as conn:
+        with self._connection() as conn:
             row = conn.execute(
                 "SELECT 1 FROM conversations WHERE conversation_id = ?",
                 (conversation_id,),
             ).fetchone()
+
         return row is not None
 
     def save_turn(self, conversation_id: str, question: str, answer: str) -> None:
         """Atomically persist one completed turn and update its timestamp."""
         question = question.strip()
         answer = answer.strip()
+
         if not question:
             raise ValueError("question must not be empty")
         if not answer:
             raise ValueError("answer must not be empty")
 
         now = self._now()
-        with self._connect() as conn:
+
+        with self._connection() as conn:
             cursor = conn.execute(
                 """
                 UPDATE conversations
@@ -106,6 +128,7 @@ class ConversationStore:
                 """,
                 (now, conversation_id),
             )
+
             if cursor.rowcount != 1:
                 raise KeyError(f"conversation not found: {conversation_id}")
 
@@ -128,11 +151,12 @@ class ConversationStore:
         if max_turns is not None and max_turns <= 0:
             raise ValueError("max_turns must be positive")
 
-        with self._connect() as conn:
+        with self._connection() as conn:
             exists = conn.execute(
                 "SELECT 1 FROM conversations WHERE conversation_id = ?",
                 (conversation_id,),
             ).fetchone()
+
             if exists is None:
                 raise KeyError(f"conversation not found: {conversation_id}")
 
@@ -143,6 +167,7 @@ class ConversationStore:
                 ORDER BY id DESC
             """
             params: tuple[object, ...] = (conversation_id,)
+
             if max_turns is not None:
                 query += " LIMIT ?"
                 params += (max_turns,)
@@ -153,7 +178,7 @@ class ConversationStore:
 
     def get_conversation(self, conversation_id: str) -> StoredConversation:
         """Return conversation metadata and its complete turn history."""
-        with self._connect() as conn:
+        with self._connection() as conn:
             row = conn.execute(
                 """
                 SELECT conversation_id, created_at, updated_at
@@ -175,9 +200,10 @@ class ConversationStore:
 
     def delete_conversation(self, conversation_id: str) -> bool:
         """Delete a conversation and its turns; return whether it existed."""
-        with self._connect() as conn:
+        with self._connection() as conn:
             cursor = conn.execute(
                 "DELETE FROM conversations WHERE conversation_id = ?",
                 (conversation_id,),
             )
+
         return cursor.rowcount == 1

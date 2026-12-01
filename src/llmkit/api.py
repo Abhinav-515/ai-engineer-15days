@@ -111,27 +111,35 @@ def create_app(
     app.state.sessions = sessions
 
     async def get_locked_session(conversation_id: str) -> ConversationSession:
-        """Get and reserve a session before concurrent deletion can proceed."""
-        async with sessions_lock:
-            session = sessions.get(conversation_id)
+        """Get a session without blocking the global registry lock."""
+        while True:
+            async with sessions_lock:
+                session = sessions.get(conversation_id)
 
-            if session is None:
-                if not store.conversation_exists(conversation_id):
-                    raise HTTPException(status_code=404, detail="Conversation not found")
+                if session is None:
+                    if not store.conversation_exists(conversation_id):
+                        raise HTTPException(
+                            status_code=404,
+                            detail="Conversation not found",
+                        )
 
-                memory = ConversationMemory(max_turns=max_turns)
-                for question, answer in store.load_turns(
-                    conversation_id,
-                    max_turns=max_turns,
-                ):
-                    memory.add_turn(question, answer)
+                    memory = ConversationMemory(max_turns=max_turns)
+                    for question, answer in store.load_turns(
+                        conversation_id,
+                        max_turns=max_turns,
+                    ):
+                        memory.add_turn(question, answer)
 
-                session = ConversationSession(conversation_factory(memory))
-                sessions[conversation_id] = session
+                    session = ConversationSession(conversation_factory(memory))
+                    sessions[conversation_id] = session
 
-            # Reserve the session before releasing the registry lock.
             await session.lock.acquire()
-            return session
+
+            async with sessions_lock:
+                if sessions.get(conversation_id) is session:
+                    return session
+
+            session.lock.release()
 
     @app.get("/health")
     async def health() -> dict[str, str]:
@@ -245,18 +253,27 @@ def create_app(
         async with sessions_lock:
             session = sessions.get(conversation_id)
 
-            if session is not None:
-                # Wait for active chat/stream work before deleting its DB row.
-                async with session.lock:
-                    if not store.delete_conversation(conversation_id):
-                        raise HTTPException(
-                            status_code=404,
-                            detail="Conversation not found",
-                        )
-                    sessions.pop(conversation_id, None)
+            if session is None:
+                if not store.delete_conversation(conversation_id):
+                    raise HTTPException(
+                        status_code=404,
+                        detail="Conversation not found",
+                    )
                 return
 
+        await session.lock.acquire()
+        try:
             if not store.delete_conversation(conversation_id):
-                raise HTTPException(status_code=404, detail="Conversation not found")
+                raise HTTPException(
+                    status_code=404,
+                    detail="Conversation not found",
+                )
+
+            async with sessions_lock:
+                if sessions.get(conversation_id) is session:
+                    sessions.pop(conversation_id)
+
+        finally:
+            session.lock.release()
 
     return app

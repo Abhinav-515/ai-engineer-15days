@@ -23,6 +23,9 @@ Applied Generative AI, RAG & Agentic Workflows.
 - [x] Day 8: Conversational memory, follow-up query rewriting and SSE streaming
 - [x] Day 9: Validated tool schemas, bounded tool-calling loop and guarded execution
 - [x] Day 10: Hybrid compute and retrieval agent, deterministic SQL tools and query routing
+- [x] Day 11: RAG evaluation harness, retrieval metrics and LLM-judged answer quality
+- [x] Day 12: RAG reliability, abstention and retry improvements
+- [x] Day 13: Persistent conversational RAG API, SQLite history and SSE streaming
 
 ## Day 4: Document Processing Pipeline
 
@@ -239,7 +242,7 @@ Citations can only be validated once the full JSON object exists. `token` events
 - After the prompt examples were made neutral, the same vendor question again returned "Northstar Supplies", this time citing `[S1]` from `invoices.csv`. That chunk contains the name, but for a different invoice (`INV-2026-101`), so the citation matches the text while the entity is wrong. The prompt-example change did not fix this; retrieved context that mixes two invoices is the more likely cause. In the same run, the follow-up "Who issued it?" was rewritten to a standalone query and correctly answered "NORTHSTAR OFFICE SOLUTIONS", so memory held two contradictory vendor answers. Both observations are single runs on a 3B model, not measured rates.
 - Memory stores whatever answer was validated, so an unsupported answer can persist into later turns.
 - The query rewriter uses the same small local model as generation and is only tested on a small number of follow-ups.
-- Memory is in-process only; there is no HTTP endpoint or persistence yet (Day 13).
+- The Day 8 standalone demo keeps memory in-process. Day 13 adds an HTTP API that persists completed turns in SQLite and restores the conversation window after a process restart.
 - Evaluated on a four-chunk sample corpus and unit tests with fake clients. This is not a production-readiness claim.
 
 ## Day 9: Tool-Calling Agent
@@ -482,6 +485,131 @@ Generation errors are recorded separately and excluded from metrics that cannot 
 - Refusal rates use the structured `abstained` flag. They do not detect natural-language or soft refusals when the model returns `abstained=false`.
 - A judge failure excludes the affected score; it does not establish that the generated answer is correct or incorrect.
 - The dataset is small and synthetic. A single run is an observation, not a statistically reliable measurement of production performance.
+
+## Day 13: Persistent Conversational RAG API
+
+Day 13 packages the Day 8 conversational RAG pipeline as an HTTP service with
+durable conversation storage. Conversations survive server restarts, responses
+can be streamed over Server-Sent Events (SSE), and all external resources
+(Qdrant, Ollama) are managed through the FastAPI application lifespan.
+
+### Architecture
+
+```text
+Client
+  |
+  v
+FastAPI app (llmkit.api_app)     <- production app factory + lifespan
+  |
+  +-- Router (llmkit.api)        <- endpoints, SSE streaming, per-conversation locks
+         |
+         +-- ConversationStore   <- SQLite persistence (llmkit.conversation_store)
+         +-- Conversational RAG  <- query rewriting + sliding-window memory
+                |
+                +-- Qdrant (retrieval, Day 7 collection)
+                +-- Ollama (llama3.2:3b generation, nomic-embed-text embeddings)
+```
+
+### Modules
+
+| Module | Responsibility |
+|---|---|
+| `src/llmkit/conversation_store.py` | SQLite-backed storage of conversations and completed turns |
+| `src/llmkit/api.py` | FastAPI router: JSON chat, SSE streaming, history, deletion, per-conversation async locks |
+| `src/llmkit/api_app.py` | Production app factory; initializes and cleans up Qdrant and Ollama resources via lifespan; validates that the Qdrant collection is not empty at startup |
+| `src/llmkit/config.py` | Day 13 settings loaded from environment variables |
+
+### Endpoints
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | `/health` | Health check |
+| POST | `/conversations` | Create a conversation |
+| POST | `/conversations/{conversation_id}/chat` | JSON chat response with source citations |
+| POST | `/conversations/{conversation_id}/stream` | SSE streaming response |
+| GET | `/conversations/{conversation_id}/history` | Retrieve stored turns |
+| DELETE | `/conversations/{conversation_id}` | Delete a conversation |
+
+With the server running, interactive API documentation is available at
+`http://127.0.0.1:8000/docs`.
+
+### Persistence and memory
+
+- Every completed turn, from both the JSON and streaming endpoints, is written to SQLite.
+- When a request arrives for an existing conversation, its history is restored from the database, so conversations continue after a server restart.
+- Memory is bounded: only the most recent `max_turns` turns (default 5) are used as the sliding window for query rewriting and generation.
+- Each conversation has its own asynchronous lock, so concurrent requests to the same conversation are serialized and turns are stored in order.
+- If a streaming client disconnects, the stream is cancelled and its resources are cleaned up.
+
+### SSE events
+
+The `/stream` endpoint emits these event types:
+
+| Event | Meaning |
+|---|---|
+| `rewrite` | The standalone query produced from the follow-up question |
+| `token` | An incremental piece of the generated answer |
+| `final` | The completed answer with its source citations |
+| `error` | A failure occurred during the turn |
+| `done` | The stream has finished |
+
+### Configuration
+
+Settings are read from the environment (see `.env.example`):
+
+```dotenv
+DAY13_SQLITE_PATH=output/day13/conversations.db
+DAY13_QDRANT_PATH=output/day7/qdrant
+DAY13_COLLECTION=day7_recursive
+DAY13_MAX_TURNS=5
+DAY13_TOP_K=5
+```
+
+`output/day13/` is git-ignored because it holds runtime data.
+
+### Installation and running
+
+Prerequisites: Ollama running locally with `llama3.2:3b` and
+`nomic-embed-text` pulled, and the Day 7 Qdrant collection already built at
+`DAY13_QDRANT_PATH`.
+
+```bash
+cd ~/ai-engineer-15days
+source .venv/bin/activate
+pip install -e .
+cp .env.example .env
+python -m uvicorn llmkit.api_app:app --reload
+```
+
+Use `python -m uvicorn` rather than a bare `uvicorn`, so the server runs with
+the project virtual environment interpreter.
+
+Quick check:
+
+```bash
+curl http://127.0.0.1:8000/health
+```
+
+### Validation
+
+- `pytest -q`: 631 passed
+- `ruff check .`: all checks passed
+- `ruff format --check .`: 111 files already formatted
+- `python -m compileall -q src tests`: passed
+- Live verification: server startup, health check, conversation creation, JSON chat with citations, history retrieval, SSE streaming, persistence of streamed turns, and retrieval of both turns after a server restart.
+
+### Known limitations
+
+- Per-conversation locks live in process memory, so they do not coordinate multiple server workers.
+- SQLite and the embedded local Qdrant store suit a single-process deployment, not horizontal scaling.
+- There is no authentication or authorization on any endpoint.
+- Rate limiting, structured trace logging and Docker packaging (listed for Day 13 in the assignment) are not implemented yet.
+- Answer quality is bounded by the local `llama3.2:3b` model and the contents of the Day 7 collection.
+- The service refuses to start if the configured Qdrant collection is empty, so Day 7 ingestion must be run first.
+- A request waiting on a busy conversation can delay requests to other conversations, because the session registry lock is held while waiting for that conversation lock. A fix is planned.
+- SQLite calls are synchronous and run directly inside async endpoints. They are short local queries, but they briefly block the event loop.
+- In-memory conversation sessions are never evicted except by deletion, so memory use grows with the number of conversations touched since startup.
+- The embedding dimension (768, for `nomic-embed-text`) is hardcoded in `api_app.py`; switching embedding models requires a code change.
 
 ## Tests
 

@@ -324,3 +324,103 @@ async def test_stream_releases_lock_if_cancelled_before_generator_starts(tmp_pat
         raise AssertionError("Expected response cancellation")
 
     assert not session.lock.locked()
+
+
+async def test_busy_conversation_does_not_block_other_conversations(tmp_path):
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    class HoldingConversation(FakeConversation):
+        async def ask(self, question: str):
+            if question == "hold":
+                started.set()
+                await release.wait()
+            return await super().ask(question)
+
+    app = create_app(
+        conversation_factory=HoldingConversation,
+        db_path=tmp_path / "isolation.db",
+    )
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://test",
+    ) as client:
+        a_id = (await client.post("/conversations")).json()["conversation_id"]
+        b_id = (await client.post("/conversations")).json()["conversation_id"]
+
+        hold_task = asyncio.create_task(
+            client.post(f"/conversations/{a_id}/chat", json={"question": "hold"})
+        )
+        await asyncio.wait_for(started.wait(), timeout=2)
+
+        queued_task = asyncio.create_task(
+            client.post(f"/conversations/{a_id}/chat", json={"question": "queued"})
+        )
+        await asyncio.sleep(0.05)
+
+        try:
+            other = await asyncio.wait_for(
+                client.post(f"/conversations/{b_id}/chat", json={"question": "free"}),
+                timeout=1,
+            )
+        finally:
+            release.set()
+            results = await asyncio.gather(hold_task, queued_task, return_exceptions=True)
+
+        assert other.status_code == 200
+        assert [r.status_code for r in results] == [200, 200]
+
+
+def test_stream_emits_error_event_when_conversation_fails(tmp_path):
+    class FailingStreamConversation(FakeConversation):
+        async def stream_ask(self, question: str) -> AsyncGenerator[RAGStreamEvent, None]:
+            yield RAGStreamEvent("rewrite", text=question)
+            raise RuntimeError("sensitive internal detail")
+
+    app = create_app(
+        conversation_factory=FailingStreamConversation,
+        db_path=tmp_path / "stream-error.db",
+    )
+
+    with TestClient(app) as client:
+        conversation_id = client.post("/conversations").json()["conversation_id"]
+
+        response = client.post(
+            f"/conversations/{conversation_id}/stream",
+            json={"question": "Trigger stream failure"},
+        )
+
+        history = client.get(f"/conversations/{conversation_id}/history")
+
+    assert response.status_code == 200
+    assert "event: rewrite\n" in response.text
+    assert "event: error\n" in response.text
+    assert '"message": "internal error: RuntimeError"' in response.text
+    assert "sensitive internal detail" not in response.text
+    assert response.text.rstrip().endswith("data: {}")
+    assert history.status_code == 200
+    assert history.json()["turns"] == []
+
+
+def test_chat_releases_lock_when_persistence_fails(tmp_path):
+    app = make_app(tmp_path / "persistence-error.db")
+
+    def fail_save_turn(*args, **kwargs):
+        raise RuntimeError("simulated database failure")
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        conversation_id = client.post("/conversations").json()["conversation_id"]
+        app.state.store.save_turn = fail_save_turn
+
+        response = client.post(
+            f"/conversations/{conversation_id}/chat",
+            json={"question": "Successful answer, failed persistence"},
+        )
+
+        history = client.get(f"/conversations/{conversation_id}/history")
+
+    assert response.status_code == 500
+    assert history.status_code == 200
+    assert history.json()["turns"] == []
+    assert not app.state.sessions[conversation_id].lock.locked()

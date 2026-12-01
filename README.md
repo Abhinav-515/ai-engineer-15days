@@ -486,6 +486,78 @@ Generation errors are recorded separately and excluded from metrics that cannot 
 - A judge failure excludes the affected score; it does not establish that the generated answer is correct or incorrect.
 - The dataset is small and synthetic. A single run is an observation, not a statistically reliable measurement of production performance.
 
+## Day 12: RAG Reliability, Abstention and Evaluation Experiments
+
+Day 12 adds a reproducible experiment runner for evaluating retrieval quality, grounded answers, abstention behavior and reliability across a small synthetic business corpus.
+
+### Evaluation setup
+
+- Corpus: five source files covering invoices, payment incidents, procurement policy, service operations and vendor records.
+- Dataset: 30 evaluation cases across factual, multi-chunk, adversarial and out-of-scope categories.
+- Chunking: recursive, 500-character chunks with 50-character overlap.
+- Retrieval: hybrid dense + BM25, Reciprocal Rank Fusion (RRF), candidate pool 20, alpha 0.5 and top-k 5.
+- Models: `nomic-embed-text` embeddings (768 dimensions) and `llama3.2:3b` generation.
+- The baseline run indexed 17 chunks and found no unmatched expected evidence.
+
+### Reliability and reproducibility
+
+- Evidence preflight checks expected evidence against the corpus before evaluation.
+- Missing evidence blocks an experiment by default; `--allow-missing-evidence` explicitly overrides this safeguard.
+- Experiment IDs are deterministic fingerprints of the corpus, dataset, retrieval configuration, models and generation prompt/schema.
+- Reports include experiment configuration, corpus ingestion details, per-case results and category-level summaries.
+- Statistical utilities support paired bootstrap confidence intervals for comparisons between experiment runs.
+
+### Run an experiment
+
+```bash
+python -m llmkit.eval_experiments \
+  --dataset samples/day12/eval_cases.jsonl \
+  --corpus samples/day12/corpus \
+  --chunk-strategy recursive \
+  --chunk-size 500 \
+  --overlap 50 \
+  --retrieval-mode hybrid \
+  --top-k 5 \
+  --fusion rrf \
+  --candidate-pool 20 \
+  --alpha 0.5 \
+  --no-judge
+```
+
+Reports are written to `output/day12/experiments/` when an output path is not specified.
+
+### Baseline results
+
+The recorded baseline experiment (`2fd9021d54a7`) completed all 30 cases without generation errors.
+
+| Metric | Result |
+|---|---:|
+| Context Recall | 1.000 (22 scored cases) |
+| Context Precision | 0.255 (22 scored cases) |
+| False Refusal Rate | 0.000 |
+| Correct Refusal Rate | 0.875 |
+| Generation Errors | 0 |
+| Mean Latency | 9.89 seconds |
+
+Category-level baseline results:
+
+| Category | Cases | Successful | Context Recall | Context Precision |
+|---|---:|---:|---:|---:|
+| Adversarial | 5 | 5 | 1.000 | 0.200 |
+| Factual | 12 | 12 | 1.000 | 0.217 |
+| Multi-chunk | 8 | 8 | 1.000 | 0.325 |
+| Out-of-scope | 5 | 5 | N/A | N/A |
+
+A separate strict-abstention run retained 1.000 context recall across 21 scored cases, with zero false refusals and an 0.875 correct refusal rate. That run recorded one generation error in the multi-chunk category.
+
+### Evaluation limitations
+
+- The dataset is small and synthetic; results are observations, not production guarantees.
+- Context metrics use evidence matching and do not establish semantic answer correctness.
+- Faithfulness and answer relevance were not scored in these no-judge runs.
+- Mean latency depends on the local model and machine.
+
+
 ## Day 13: Persistent Conversational RAG API
 
 Day 13 packages the Day 8 conversational RAG pipeline as an HTTP service with
@@ -606,7 +678,7 @@ curl http://127.0.0.1:8000/health
 - Rate limiting, structured trace logging and Docker packaging (listed for Day 13 in the assignment) are not implemented yet.
 - Answer quality is bounded by the local `llama3.2:3b` model and the contents of the Day 7 collection.
 - The service refuses to start if the configured Qdrant collection is empty, so Day 7 ingestion must be run first.
-- A request waiting on a busy conversation can delay requests to other conversations, because the session registry lock is held while waiting for that conversation lock. A fix is planned.
+- The session registry lock is held only for registry operations; waiting for a busy conversation uses its own per-session lock, so independent conversations can continue concurrently. A regression test verifies this behavior.
 - SQLite calls are synchronous and run directly inside async endpoints. They are short local queries, but they briefly block the event loop.
 - In-memory conversation sessions are never evicted except by deletion, so memory use grows with the number of conversations touched since startup.
 - The embedding dimension (768, for `nomic-embed-text`) is hardcoded in `api_app.py`; switching embedding models requires a code change.

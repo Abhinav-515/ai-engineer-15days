@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sqlite3
+
 import pytest
 
 from llmkit.conversation_store import ConversationStore
@@ -89,3 +91,20 @@ def test_invalid_history_window_is_rejected(tmp_path) -> None:
 
     with pytest.raises(ValueError, match="max_turns"):
         store.load_turns(conversation_id, max_turns=0)
+
+
+def test_connection_is_closed_after_operation(tmp_path, monkeypatch) -> None:
+    store = ConversationStore(tmp_path / "conversations.db")
+    connection = store._connect()
+
+    monkeypatch.setattr(store, "_connect", lambda: connection)
+
+    store.conversation_exists("missing")
+
+    with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+        connection.execute("SELECT 1")
+
+
+def test_in_memory_database_is_rejected() -> None:
+    with pytest.raises(ValueError, match="file-backed database"):
+        ConversationStore(":memory:")
